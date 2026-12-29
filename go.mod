@@ -5,18 +5,18 @@ go 1.27
 toolchain go1.27.5
 
 require (
-	github.com/alecthomas/kong v1.16.1
+	github.com/alecthomas/kong v1.17.0
 	github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20261221
-	github.com/gin-contrib/pprof v1.5.4
-	github.com/gin-gonic/gin v1.12.0
+	github.com/gin-contrib/pprof v1.5.9
+	github.com/gin-gonic/gin v1.13.0
 	github.com/goccy/go-yaml v1.19.2
 	github.com/google/cel-go v0.31.0
 	github.com/joho/godotenv v1.5.1
-	github.com/prometheus/client_golang v1.24.1
+	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
 	github.com/xtls/xray-core v1.260327.1-0.20261222153708-cb0b20ee851d
 	golang.org/x/net v0.65.0
-	gopkg.in/ini.v1 v1.67.3
+	gopkg.in/ini.v1 v1.68.0
 )
 
 require (
@@ -64,7 +64,7 @@ require (
 	github.com/pion/stun/v3 v3.1.7 // indirect
 	github.com/pion/transport/v4 v4.1.0 // indirect
 	github.com/pires/go-proxyproto v0.16.0 // indirect
-	github.com/prometheus/common v0.71.0 // indirect
+	github.com/prometheus/common v0.72.0 // indirect
 	github.com/prometheus/procfs v0.22.0 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
 	github.com/quic-go/quic-go v0.62.0 // indirect
