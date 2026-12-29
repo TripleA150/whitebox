@@ -41,6 +41,11 @@ func freePort(t *testing.T) int {
 // outbound, so a probe traverses a real tunnel
 func startVlessServer(t *testing.T, port int) {
 	t.Helper()
+	startVlessServerOver(t, port, `{"network": "tcp", "security": "none"}`)
+}
+
+func startVlessServerOver(t *testing.T, port int, stream string) {
+	t.Helper()
 
 	// freedom blackholes private ranges by default behind a vless inbound, so
 	// reaching the loopback target has to be allowed explicitly. Rules given
@@ -52,13 +57,13 @@ func startVlessServer(t *testing.T, port int) {
 			"port": %d,
 			"protocol": "vless",
 			"settings": {"clients": [{"id": %q}], "decryption": "none"},
-			"streamSettings": {"network": "tcp", "security": "none"}
+			"streamSettings": %s
 		}],
 		"outbounds": [{
 			"protocol": "freedom",
 			"settings": {"finalRules": [{"action": "allow", "ip": ["127.0.0.0/8"]}]}
 		}]
-	}`, port, e2eClientUUID)
+	}`, port, e2eClientUUID, stream)
 
 	xrayConf, err := core.LoadConfig("json", strings.NewReader(conf))
 	if err != nil {
@@ -128,13 +133,7 @@ func (h *e2eHarness) probe(t *testing.T) string {
 	return rec.Body.String()
 }
 
-// TestProbeReusesInstance is the regression test for issue #10.
-//
-// xray-core's splithttp, grpc and hysteria dialers key package-level caches on
-// the *internet.MemoryStreamConfig pointer that core.New allocates, and never
-// evict from them. One instance per probe therefore leaked one permanent entry
-// per probe, so the invariant that matters is a build count that does not grow
-// with the probe count
+// TestProbeReusesInstance asserts the build count does not grow with the probe count
 func TestProbeReusesInstance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e: stands up a real vless tunnel")

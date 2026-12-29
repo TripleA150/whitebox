@@ -15,7 +15,7 @@ services:
     build: ..
     restart: unless-stopped
     ports:
-      - 9116:9116
+      - 127.0.0.1:9116:9116
 
   prometheus:
     image: prom/prometheus:latest

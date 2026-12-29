@@ -23,7 +23,7 @@ test-race:
 # Clean the binary
 clean:
 	@echo -- Cleaning
-	@rm -f whitebox
+	@rm -f whitebox whitebox.exe
 
 # Live-Reload
 watch:

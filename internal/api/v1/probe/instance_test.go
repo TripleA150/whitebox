@@ -31,7 +31,7 @@ func TestPoolableFromURI(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			conf, err := serial.ParseURI(serial.CONFIG_BACKEND_XRAYCORE, tt.uri, &serial.ParseParams{})
+			conf, err := serial.ParseURI(tt.uri, &serial.ParseParams{})
 			if err != nil {
 				t.Fatalf("parse uri: %v", err)
 			}
@@ -106,7 +106,7 @@ func TestAcquireInstanceSkipsCacheForWireguard(t *testing.T) {
 
 	h := &ProbeHandler{pool: pool}
 
-	conf, err := serial.ParseURI(serial.CONFIG_BACKEND_XRAYCORE, uriWireguard, &serial.ParseParams{})
+	conf, err := serial.ParseURI(uriWireguard, &serial.ParseParams{})
 	if err != nil {
 		t.Fatalf("parse uri: %v", err)
 	}

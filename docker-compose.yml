@@ -3,11 +3,11 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: rxyvea/whitebox:latest
+    image: ghcr.io/triplea150/whitebox:latest
     container_name: whitebox
     restart: unless-stopped
     ports:
-      - ${WHITEBOX_PORT:-9116}:9116
+      - 127.0.0.1:${WHITEBOX_PORT:-9116}:9116
     command:
       - '--config.file=/etc/whitebox/whitebox.yml'
       - '--log.level=info'

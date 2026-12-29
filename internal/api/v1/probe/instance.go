@@ -7,11 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"strings"
 
+	"github.com/quyxishi/whitebox/internal/awg"
+	"github.com/quyxishi/whitebox/internal/serial/xray/outbound/protocol"
 	"github.com/quyxishi/whitebox/internal/xraypool"
 
+	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/core"
 )
 
@@ -21,12 +26,29 @@ var (
 	ErrStartInstance = errors.New("unable to start xray instance")
 )
 
-// InstancePool caches started xray instances across probes
-type InstancePool = xraypool.Pool[*core.Instance]
+// Tunnel is a started vpn connection that probes dial through
+type Tunnel interface {
+	io.Closer
+	DialContext(ctx context.Context, network, addr string) (net.Conn, error)
+}
+
+type xrayTunnel struct{ *core.Instance }
+
+func (t xrayTunnel) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	dest, err := xnet.ParseDestination(network + ":" + addr)
+	if err != nil {
+		return nil, err
+	}
+
+	return core.Dial(ctx, t.Instance, dest)
+}
+
+// InstancePool caches started tunnels across probes
+type InstancePool = xraypool.Pool[Tunnel]
 
 // NewInstancePool builds the pool that ProbeHandler leases instances from
 func NewInstancePool(opts xraypool.Options) *InstancePool {
-	return xraypool.New[*core.Instance](opts)
+	return xraypool.New[Tunnel](opts)
 }
 
 // instanceKey identifies a generated xray config.
@@ -38,12 +60,45 @@ func instanceKey(conf string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// newTunnel starts whatever the generated config describes
+func newTunnel(conf string) (Tunnel, error) {
+	var parsed struct {
+		Outbounds []struct {
+			Protocol string          `json:"protocol"`
+			Settings json.RawMessage `json:"settings"`
+		} `json:"outbounds"`
+	}
+	if err := json.Unmarshal([]byte(conf), &parsed); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrLoadConfig, err)
+	}
+
+	// xray dials through its first outbound, so that is the one that decides
+	if len(parsed.Outbounds) > 0 && parsed.Outbounds[0].Protocol == protocol.ProtocolAmneziaWG {
+		var settings protocol.AmneziaWGOutbound
+		if err := json.Unmarshal(parsed.Outbounds[0].Settings, &settings); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrLoadConfig, err)
+		}
+
+		tunnel, err := awg.New(settings)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrNewInstance, err)
+		}
+		return tunnel, nil
+	}
+
+	instance, err := newXrayInstance(conf)
+	if err != nil {
+		return nil, err
+	}
+	return xrayTunnel{instance}, nil
+}
+
 // newXrayInstance loads, constructs and starts an instance, closing whatever was
 // already built if any step fails.
 //
-// The close-on-failed-start is not incidental: for wireguard and amneziawg
-// outbounds the gVisor netstack is stood up inside core.New, so returning from a
-// failed Start without closing orphans a whole netstack
+// The close-on-failed-start is not incidental: for wireguard outbounds the gVisor
+// netstack is stood up inside core.New, so returning from a failed Start without
+// closing orphans a whole netstack
 func newXrayInstance(conf string) (*core.Instance, error) {
 	xrayConf, err := core.LoadConfig("json", strings.NewReader(conf))
 	if err != nil {
@@ -65,9 +120,8 @@ func newXrayInstance(conf string) (*core.Instance, error) {
 	return instance, nil
 }
 
-// wireguardProtocols are the xray-core outbound protocol names that stand up a
-// wireguard tunnel. The awg scheme is serialized as "wireguard" too, its
-// obfuscation parameters riding along in the settings; the other spellings are
+// wireguardProtocols are the outbound protocol names that stand up a wireguard
+// tunnel. amneziawg is what the awg scheme is serialized as; the other spelling is
 // listed because a json subscription writes the protocol name itself
 var wireguardProtocols = map[string]struct{}{
 	"wireguard": {},
@@ -97,10 +151,10 @@ func poolable(conf string) bool {
 	return true
 }
 
-// acquireInstance leases a started instance for the given generated config
-func (h *ProbeHandler) acquireInstance(ctx context.Context, conf string) (*xraypool.Lease[*core.Instance], error) {
-	build := func(context.Context) (*core.Instance, error) {
-		return newXrayInstance(conf)
+// acquireInstance leases a started tunnel for the given generated config
+func (h *ProbeHandler) acquireInstance(ctx context.Context, conf string) (*xraypool.Lease[Tunnel], error) {
+	build := func(context.Context) (Tunnel, error) {
+		return newTunnel(conf)
 	}
 
 	if !poolable(conf) {

@@ -1,7 +1,6 @@
 package xray
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -14,31 +13,40 @@ import (
 )
 
 /*
-{
-  "version": {},
-  "log": {},
-  "api": {},
-  "dns": {},
-  "routing": {},
-  "policy": {},
-  "inbounds": [],
-  "outbounds": [],
-  "transport": {},
-  "stats": {},
-  "reverse": {},
-  "fakedns": {},
-  "metrics": {},
-  "observatory": {},
-  "burstObservatory": {}
-}
+	{
+	  "version": {},
+	  "log": {},
+	  "api": {},
+	  "dns": {},
+	  "routing": {},
+	  "policy": {},
+	  "inbounds": [],
+	  "outbounds": [],
+	  "transport": {},
+	  "stats": {},
+	  "reverse": {},
+	  "fakedns": {},
+	  "metrics": {},
+	  "observatory": {},
+	  "burstObservatory": {}
+	}
 */
-// skip! go:generate gonstructor --type=XrayConfig --constructorTypes=allArgs,builder --output=config_gen.go
 type XrayConfig struct {
 	Log       *LogConfig                 `json:"log,omitempty"`
 	Outbounds []*outbound.OutboundConfig `json:"outbounds,omitempty"`
 }
 
+// decodeBody decodes links whose whole body is one base64 blob. The blob is cut at
+// its first '/' by url.Parse, so the host alone is not enough
+func decodeBody(url *url.URL) ([]byte, error) {
+	return extra.DecodeBase64(url.Host + url.Path)
+}
+
 func (h *XrayConfig) Parse(url *url.URL) (out string, err error) {
+	if url.Scheme == extra.SchemeHysteria2Short {
+		url.Scheme = extra.SchemeHysteria2
+	}
+
 	con := extra.ConnectionExtra{
 		URL:   url,
 		Query: url.Query(),
@@ -46,7 +54,7 @@ func (h *XrayConfig) Parse(url *url.URL) (out string, err error) {
 
 	switch url.Scheme {
 	case extra.SchemeVmess:
-		outer, err := base64.StdEncoding.DecodeString(url.Hostname())
+		outer, err := decodeBody(url)
 		if err != nil {
 			return out, err
 		}
@@ -58,23 +66,14 @@ func (h *XrayConfig) Parse(url *url.URL) (out string, err error) {
 		}
 
 		con.VmessInner = &inner
-	case extra.SchemeWireguard:
-		outer, err := base64.StdEncoding.DecodeString(url.Hostname())
+	case extra.SchemeWireguard, extra.SchemeAmneziaWG:
+		outer, err := decodeBody(url)
 		if err != nil {
 			return out, err
 		}
 
-		con.WireguardInner, err = ini.Load(outer)
-		if err != nil {
-			return out, err
-		}
-	case extra.SchemeAmneziaWG:
-		outer, err := base64.StdEncoding.DecodeString(url.Hostname())
-		if err != nil {
-			return out, err
-		}
-
-		con.AmneziaWGInner, err = ini.Load(outer)
+		// same leniency as wg-quick: repeated keys add up, their case does not matter
+		con.WireguardInner, err = ini.LoadSources(ini.LoadOptions{AllowShadows: true, Insensitive: true}, outer)
 		if err != nil {
 			return out, err
 		}
@@ -84,10 +83,8 @@ func (h *XrayConfig) Parse(url *url.URL) (out string, err error) {
 	switch conProtocol {
 	case extra.SchemeShadowsocks:
 		conProtocol = "shadowsocks"
-	// AmneziaWG uses "wireguard" as protocol name in xray-core (amnezia fork)
-	// The obfuscation parameters (Jc, Jmin, etc.) are part of the wireguard settings
 	case extra.SchemeAmneziaWG:
-		conProtocol = "wireguard"
+		conProtocol = protocol.ProtocolAmneziaWG
 	// Xray-core uses "hysteria" as protocol name for Hysteria2
 	case extra.SchemeHysteria2:
 		conProtocol = "hysteria"
@@ -96,7 +93,6 @@ func (h *XrayConfig) Parse(url *url.URL) (out string, err error) {
 	outboundConfig := outbound.OutboundConfig{
 		Tag:      "proxy",
 		Protocol: conProtocol,
-		Mux:      &outbound.MuxConfig{Enabled: false, Concurrency: -1},
 	}
 
 	// *
@@ -142,7 +138,6 @@ func (h *XrayConfig) Parse(url *url.URL) (out string, err error) {
 		h.Outbounds,
 		&outboundConfig,
 		&outbound.OutboundConfig{Tag: "direct", Protocol: "freedom"},
-		&outbound.OutboundConfig{Tag: "block", Protocol: "blackhole"},
 	)
 
 	outRaw, err := json.Marshal(h)

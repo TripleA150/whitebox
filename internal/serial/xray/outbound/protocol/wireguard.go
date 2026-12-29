@@ -1,6 +1,9 @@
 package protocol
 
 import (
+	"net/netip"
+	"slices"
+
 	"github.com/quyxishi/whitebox/internal/serial/xray/outbound/extra"
 )
 
@@ -19,51 +22,58 @@ Endpoint = 1.2.3.4:27789
 */
 
 /*
-{
-  "secretKey": "PRIVATE_KEY",
-  "address": ["10.0.0.2/32"],
-  "peers": [
-    {
-      "endpoint": "ENDPOINT_ADDR",
-      "publicKey": "PUBLIC_KEY"
-    }
-  ],
-  "noKernelTun": false,
-  "mtu": 1420,
-  "reserved": [1, 2, 3],
-  "workers": 2, // optional, default runtime.NumCPU()
-  "domainStrategy": "ForceIP"
-}
+	{
+	  "secretKey": "PRIVATE_KEY",
+	  "address": ["10.0.0.2/32"],
+	  "peers": [
+	    {
+	      "endpoint": "ENDPOINT_ADDR",
+	      "publicKey": "PUBLIC_KEY",
+	      "preSharedKey": "PRESHARED_KEY"
+	    }
+	  ],
+	  "mtu": 1420,
+	  "remoteDNS": ["1.1.1.1"]
+	}
 */
-// skip! go:generate gonstructor --type=WireguardOutbound --type=WireguardPeer --constructorTypes=allArgs,builder --output=wireguard_gen.go
 type WireguardOutbound struct {
-	SecretKey      string           `json:"secretKey,omitempty"`
-	Address        []string         `json:"address,omitempty"`
-	Peers          []*WireguardPeer `json:"peers,omitempty"`
-	NoKernelTun    bool             `json:"noKernelTun,omitempty"`
-	MTU            int              `json:"mtu,omitempty"`
-	Workers        int              `json:"workers,omitempty"`
-	DomainStrategy string           `json:"domainStrategy,omitempty"`
+	SecretKey string           `json:"secretKey,omitempty"`
+	Address   []string         `json:"address,omitempty"`
+	Peers     []*WireguardPeer `json:"peers,omitempty"`
+	MTU       int              `json:"mtu,omitempty"`
+	RemoteDNS []string         `json:"remoteDNS,omitempty"`
 }
 
 type WireguardPeer struct {
-	Endpoint  string `json:"endpoint,omitempty"`
-	PublicKey string `json:"publicKey,omitempty"`
+	Endpoint     string `json:"endpoint,omitempty"`
+	PublicKey    string `json:"publicKey,omitempty"`
+	PreSharedKey string `json:"preSharedKey,omitempty"`
 }
 
 func ParseWireguardOutbound(con *extra.ConnectionExtra) WireguardOutbound {
+	iface, peer := con.WireguardInner.Section("Interface"), con.WireguardInner.Section("Peer")
+
+	var dns []string
+	for _, v := range iface.Key("DNS").StringsWithShadows(",") {
+		// wg-quick also allows search domains here
+		if _, err := netip.ParseAddr(v); err == nil {
+			dns = append(dns, v)
+		}
+	}
+
+	addresses := slices.DeleteFunc(iface.Key("Address").StringsWithShadows(","), func(v string) bool { return v == "" })
+
 	return WireguardOutbound{
-		SecretKey: con.WireguardInner.Section("Interface").Key("PrivateKey").String(),
-		Address:   []string{con.WireguardInner.Section("Interface").Key("Address").String()},
+		SecretKey: iface.Key("PrivateKey").String(),
+		Address:   addresses,
 		Peers: []*WireguardPeer{
 			{
-				Endpoint:  con.WireguardInner.Section("Peer").Key("Endpoint").String(),
-				PublicKey: con.WireguardInner.Section("Peer").Key("PublicKey").String(),
+				Endpoint:     peer.Key("Endpoint").String(),
+				PublicKey:    peer.Key("PublicKey").String(),
+				PreSharedKey: peer.Key("PresharedKey").String(),
 			},
 		},
-		NoKernelTun:    false,
-		MTU:            con.WireguardInner.Section("Interface").Key("MTU").MustInt(1420),
-		Workers:        2,
-		DomainStrategy: "ForceIP",
+		MTU:       iface.Key("MTU").MustInt(1420),
+		RemoteDNS: dns,
 	}
 }

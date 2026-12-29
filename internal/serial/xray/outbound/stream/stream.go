@@ -19,13 +19,13 @@ const (
 	NETWORK_GRPC        string = "grpc"
 	NETWORK_HTTPUPGRADE string = "httpupgrade"
 	NETWORK_XHTTP       string = "xhttp"
+	NETWORK_SPLITHTTP   string = "splithttp" // former name of xhttp
 
 	SECURITY_TLS     string = "tls"
 	SECURITY_REALITY string = "reality"
 )
 
 /* https://xtls.github.io/config/transport.html#streamsettingsobject */
-// skip! go:generate gonstructor --type=StreamConfig --constructorTypes=allArgs,builder --output=stream_gen.go
 type StreamConfig struct {
 	Network  string `json:"network,omitempty"`
 	Security string `json:"security,omitempty"`
@@ -44,6 +44,75 @@ type StreamConfig struct {
 	FinalMask map[string]any `json:"finalmask,omitempty"`
 
 	// todo! sockopt
+}
+
+// jsonParam decodes a query parameter that carries a json object. A value that is
+// still escaped was encoded twice by whoever generated the link
+func jsonParam(query url.Values, key string) (map[string]any, error) {
+	raw := query.Get(key)
+
+	if strings.HasPrefix(raw, "%") {
+		var err error
+		if raw, err = url.QueryUnescape(raw); err != nil {
+			return nil, fmt.Errorf("query=%s contains not valid url-encoded data: %v", key, err)
+		}
+	}
+
+	out := map[string]any{}
+	if raw == "" {
+		return out, nil
+	}
+
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil, fmt.Errorf("query=%s contains not valid json object: %v", key, err)
+	}
+	if out == nil {
+		return nil, fmt.Errorf("query=%s must be a json object, got null", key)
+	}
+
+	return out, nil
+}
+
+func salamanderMask(password string) map[string]any {
+	return map[string]any{
+		"udp": []any{
+			map[string]any{
+				"type":     "salamander",
+				"settings": map[string]string{"password": password},
+			},
+		},
+	}
+}
+
+func rawHeader(query url.Values) *RawHeader {
+	header := &RawHeader{HeaderType: cmp.Or(query.Get("headerType"), "none")}
+	if header.HeaderType != "http" {
+		return header
+	}
+
+	header.Request = &RawRequest{Path: strings.Split(cmp.Or(query.Get("path"), "/"), ",")}
+	if host := query.Get("host"); host != "" {
+		header.Request.Headers = map[string][]string{"Host": strings.Split(host, ",")}
+	}
+	return header
+}
+
+// mkcpMasks spells headerType and seed as the pair of masks they are on the wire. One
+// mkcp-legacy mask takes either of them, and drops the seed when given both. The header
+// comes last because it is the outermost
+func mkcpMasks(header, seed string) map[string]any {
+	mask := func(header, value string) any {
+		return map[string]any{
+			"type":     "mkcp-legacy",
+			"settings": map[string]string{"header": header, "value": value},
+		}
+	}
+
+	masks := []any{mask("", seed)}
+	if header != "" && header != "none" {
+		masks = append(masks, mask(header, ""))
+	}
+	return map[string]any{"udp": masks}
 }
 
 func ParseStreamConfig(con *extra.ConnectionExtra) (out StreamConfig, err error) {
@@ -69,37 +138,44 @@ func ParseStreamConfig(con *extra.ConnectionExtra) (out StreamConfig, err error)
 			"serviceName": {extra.GetOrDefault[string, string](inner, "path")},
 		})
 		query = mid
-	case extra.SchemeWireguard:
-		return StreamConfig{}, nil
-	case extra.SchemeAmneziaWG:
+	case extra.SchemeTrojan:
+		// trojan is defined over tls, so links commonly leave security out
+		if !query.Has("security") {
+			query.Set("security", SECURITY_TLS)
+		}
+	case extra.SchemeWireguard, extra.SchemeAmneziaWG:
 		return StreamConfig{}, nil
 	case extra.SchemeHysteria2:
+		pin := cmp.Or(query.Get("pcs"), query.Get("pinSHA256"))
+
 		out = StreamConfig{
-			Network: "hysteria",
+			Network:  "hysteria",
+			Security: SECURITY_TLS,
 			HysteriaSettings: &HysteriaSettings{
-				Auth:    con.URL.User.Username(),
+				Auth:    con.Secret(),
 				Version: 2,
+			},
+			// without sni xray falls back to the server address
+			TlsSettings: &TlsConfig{
+				// refused by xray with an explanation, unless there is a pin to check
+				AllowInsecure:        query.Get("insecure") == "1" && pin == "",
+				Alpn:                 []string{"h3"},
+				Fingerprint:          "chrome",
+				SNI:                  query.Get("sni"),
+				PinnedPeerCertSha256: pin,
+				VerifyPeerCertByName: query.Get("vcn"),
 			},
 		}
 
-		if query.Has("sni") {
-			out.Security = "tls"
-			out.TlsSettings = &TlsConfig{
-				Alpn:        []string{"h3"},
-				Fingerprint: "chrome",
-				SNI:         query.Get("sni"),
+		switch {
+		case query.Get("fm") != "":
+			if out.FinalMask, err = jsonParam(query, "fm"); err != nil {
+				return StreamConfig{}, err
 			}
-		}
-
-		if fm := query.Get("fm"); fm != "" {
-			fm, err = url.QueryUnescape(fm)
-			if err != nil {
-				return StreamConfig{}, fmt.Errorf("query=fm unescape failed > contains not valid url-encoded data, required for hysteria2 (streamSettings): %v", err)
-			}
-
-			if err := json.Unmarshal([]byte(fm), &out.FinalMask); err != nil {
-				return StreamConfig{}, fmt.Errorf("query=fm unmarshal failed > contains not valid json data, required for hysteria2 (streamSettings): %v", err)
-			}
+		case query.Get("obfs") == "salamander":
+			out.FinalMask = salamanderMask(query.Get("obfs-password"))
+		case query.Get("obfs") != "":
+			return StreamConfig{}, fmt.Errorf("unsupported hysteria2 obfs: %s", query.Get("obfs"))
 		}
 
 		return out, nil
@@ -115,7 +191,7 @@ func ParseStreamConfig(con *extra.ConnectionExtra) (out StreamConfig, err error)
 	switch out.Network {
 	case NETWORK_TCP, NETWORK_RAW:
 		out.RawSettings = &RawConfig{
-			Header: &RawHeader{HeaderType: cmp.Or(query.Get("headerType"), "none")},
+			Header: rawHeader(query),
 		}
 	case NETWORK_MKCP:
 		out.KcpSettings = &KcpConfig{
@@ -128,17 +204,7 @@ func ParseStreamConfig(con *extra.ConnectionExtra) (out StreamConfig, err error)
 			WriteBufferSize:  2,
 		}
 
-		out.FinalMask = map[string]any{
-			"udp": []any{
-				map[string]any{
-					"type": "mkcp-legacy",
-					"settings": map[string]string{
-						"header": query.Get("headerType"),
-						"value":  query.Get("seed"),
-					},
-				},
-			},
-		}
+		out.FinalMask = mkcpMasks(query.Get("headerType"), query.Get("seed"))
 	case NETWORK_WEBSOCKET:
 		out.WsSettings = &WsConfig{
 			Path:    query.Get("path"),
@@ -148,6 +214,7 @@ func ParseStreamConfig(con *extra.ConnectionExtra) (out StreamConfig, err error)
 	case NETWORK_GRPC:
 		out.GrpcSettings = &GrpcConfig{
 			ServiceName:         query.Get("serviceName"),
+			Authority:           query.Get("authority"),
 			MultiMode:           query.Get("mode") == "multi",
 			IdleTimeout:         60,
 			HealthCheckTimeout:  20,
@@ -159,23 +226,17 @@ func ParseStreamConfig(con *extra.ConnectionExtra) (out StreamConfig, err error)
 			Path: query.Get("path"),
 			Host: query.Get("host"),
 		}
-	case NETWORK_XHTTP:
+	case NETWORK_XHTTP, NETWORK_SPLITHTTP:
+		xhttpExtra, err := jsonParam(query, "extra")
+		if err != nil {
+			return StreamConfig{}, err
+		}
+
 		out.XhttpSettings = &XhttpConfig{
 			Path:  cmp.Or(query.Get("path"), "/"),
 			Host:  query.Get("host"),
 			Mode:  query.Get("mode"),
-			Extra: map[string]any{},
-		}
-
-		if extra := query.Get("extra"); extra != "" {
-			extra, err = url.QueryUnescape(extra)
-			if err != nil {
-				return StreamConfig{}, fmt.Errorf("query=extra unescape failed > contains not valid url-encoded data, required for xhttpSettings: %v", err)
-			}
-
-			if err := json.Unmarshal([]byte(extra), &out.XhttpSettings.Extra); err != nil {
-				return StreamConfig{}, fmt.Errorf("query=extra unmarshal failed > contains not valid json data, required for xhttpSettings: %v", err)
-			}
+			Extra: xhttpExtra,
 		}
 
 		// whitebox is a prober, and xray instances are now reused across probes,
@@ -199,11 +260,14 @@ func ParseStreamConfig(con *extra.ConnectionExtra) (out StreamConfig, err error)
 		}
 
 		out.TlsSettings = &TlsConfig{
-			AllowInsecure: query.Get("allowInsecure") == "1",
+			AllowInsecure: query.Get("allowInsecure") == "1" && query.Get("pcs") == "",
 			SNI:           query.Get("sni"),
 			Alpn:          alpn,
 			Fingerprint:   query.Get("fp"),
 			EchConfigList: query.Get("ech"),
+
+			PinnedPeerCertSha256: query.Get("pcs"),
+			VerifyPeerCertByName: query.Get("vcn"),
 		}
 	case SECURITY_REALITY:
 		out.RealitySettings = &RealityConfig{

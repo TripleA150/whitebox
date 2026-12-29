@@ -1,7 +1,6 @@
 package serial_test
 
 import (
-	"bytes"
 	"strings"
 	"testing"
 
@@ -19,7 +18,7 @@ const (
 
 	URI_VLESS_RAW_REALITY     string = "vless://c9f5228c-8870-47bd-a92f-9b38c7c02b08@1.2.3.4:443?type=tcp&encryption=none&security=reality&pbk=DF-3KL1W4RuNB2HsgGDwLqHLvvTTN4_QfwUCUn8Uhy0&fp=firefox&sni=google.com&sid=dc8cc0b47450f9&spx=%2F&flow=xtls-rprx-vision#ring0-raii-idx0"
 	URI_VLESS_RAW_TLS         string = "vless://4da78355-31ea-4f2d-b4e5-23800a1873ba@1.2.3.4:443?type=tcp&encryption=none&security=tls&sni=example.com&fp=firefox&spx=%2F&flow=xtls-rprx-vision#ring0-raii-idx0"
-	URI_VLESS_MKCP            string = "vless://0b0f23d5-b18b-4d4f-9fe6-0ca218fb04dc@1.2.3.4:443?type=kcp&encryption=none&headerType=dtls&seed=FnItITnyKO&security=none#j0kc18zb"
+	URI_VLESS_MKCP            string = "vless://0b0f23d5-b18b-4d4f-9fe6-0ca218fb04dc@10.0.0.1:443?type=kcp&encryption=none&headerType=dtls&seed=FnItITnyKO&security=none#j0kc18zb"
 	URI_VLESS_WEBSOCKET_TLS   string = "vless://bb5729ac-2f0f-4f2c-812f-86cfcc76c095@1.2.3.4:443?type=ws&encryption=none&path=%2F&host=h&security=tls&fp=chrome&alpn=h2%2Chttp%2F1.1&sni=google.com&ech=AF3%2BDQBZAAAgACD1OUhamXCNu1WOWNKywNPTujyCiv3QN1cFLN%2BE0hRKfwAkAAEAAQABAAIAAQADAAIAAQACAAIAAgADAAMAAQADAAIAAwADAApnb29nbGUuY29tAAA%3D#89e22ges"
 	URI_VLESS_GRPC_REALITY    string = "vless://6883ff2d-d3c1-4597-a541-65c16e41065e@1.2.3.4:443?type=grpc&encryption=none&serviceName=sn&authority=au&security=reality&pbk=WjuE_vMYhy6_CXH1lwtPbllnbQZYHk9nuXubS9YicRU&fp=chrome&sni=google.com&sid=03cbc01665&spx=%2F#9yfgrep5"
 	URI_VLESS_HTTPUPGRADE_TLS string = "vless://84b478e1-6010-4560-83c4-b15748f6590d@1.2.3.4:443?type=httpupgrade&encryption=none&path=%2F&host=h&security=tls&fp=chrome&alpn=h2%2Chttp%2F1.1&sni=google.com&ech=AF3%2BDQBZAAAgACD6CLXeT10x7ZYlrBSiwjbKiMKsX40IaoXAsbzhQ5xDdgAkAAEAAQABAAIAAQADAAIAAQACAAIAAgADAAMAAQADAAIAAwADAApnb29nbGUuY29tAAA%3D#l7clt36p"
@@ -45,12 +44,10 @@ const (
 	URI_AMNEZIAWG string = "awg://W0ludGVyZmFjZV0KUHJpdmF0ZUtleSA9IFNObk5ON0l4YzN0emxYS2FJNGY4NnEyOFYzbnhGS2YzcmNoYWt4bWdCbHM9CkFkZHJlc3MgPSAxMC4wLjAuMi8zMgpETlMgPSAxLjEuMS4xLCAxLjAuMC4xCk1UVSA9IDE0MjAKSmMgPSAzCkptaW4gPSA1MApKbWF4ID0gMTAwMApTMSA9IDIwClMyID0gNzgKSDEgPSAzOTEzMTI3OApIMiA9IDgzMjEzODE4NQpIMyA9IDE0MzY5NTc4NTcKSDQgPSAxNjM1ODc3NzQ2CgpbUGVlcl0KUHVibGljS2V5ID0geTYxN2RDZ00zWDZsS0RqcGR0NWFHY0FaZE5Zbk5PQXAwUzNqYVRsamZnMD0KQWxsb3dlZElQcyA9IDAuMC4wLjAvMCwgOjovMApFbmRwb2ludCA9IDEuMi4zLjQ6Mjc3ODkK"
 
 	URI_HYSTERIA2_TLS string = "hysteria2://b4edbe4c-bc8a-49e2-a97a-6528ebba904f@1.2.3.4:3478/?obfs=salamander&obfs-password=f3dce2431df45fea0fa283ac0e66489d9d2f84d6063906990c8c618e11fee854&sni=fi-hel-nidx00.mesh.usequoia.com&fm=%7B%22udp%22%3A%5B%7B%22type%22%3A%22salamander%22%2C%22settings%22%3A%7B%22password%22%3A%22f3dce2431df45fea0fa283ac0e66489d9d2f84d6063906990c8c618e11fee854%22%7D%7D%5D%2C%22quickParams%22%3A%7B%22udpHop%22%3A%7B%22ports%22%3A%225349%2C20000-50000%22%2C%22interval%22%3A%225-10%22%7D%2C%22congestion%22%3A%22bbr%22%7D%7D"
-
-	// URI_SUBJSON_VLESS string = "http://1.2.3.4:2096/json/l08vryrtn0gb07s4"
 )
 
 func xrayParse(t *testing.T, uri string) string {
-	out, err := serial.ParseURI(serial.CONFIG_BACKEND_XRAYCORE, uri, &serial.ParseParams{EnableDebug: true})
+	out, err := serial.ParseURI(uri, &serial.ParseParams{EnableDebug: true})
 	if err != nil {
 		t.Fatalf("error occurred during parsing: %v", err)
 	}
@@ -59,179 +56,62 @@ func xrayParse(t *testing.T, uri string) string {
 	return out
 }
 
-func xrayParseAndLoad(t *testing.T, uri string) {
-	cfg := xrayParse(t, uri)
-
-	_, err := core.LoadConfig("json", bytes.NewReader([]byte(cfg)))
-	if err != nil {
-		t.Errorf("unable to load xray config: %s", err.Error())
+// TestParseURI_XrayLoads asserts xray-core accepts what each transport is converted to
+func TestParseURI_XrayLoads(t *testing.T) {
+	for name, uri := range map[string]string{
+		"VmessRawTls":               URI_VMESS_RAW_TLS,
+		"VmessMkcp":                 URI_VMESS_MKCP,
+		"VmessWebsocketTls":         URI_VMESS_WEBSOCKET_TLS,
+		"VmessGrpcTls":              URI_VMESS_GRPC_TLS,
+		"VmessHttpupgradeTls":       URI_VMESS_HTTPUPGRADE_TLS,
+		"VmessXhttpTls":             URI_VMESS_XHTTP_TLS,
+		"VlessRawReality":           URI_VLESS_RAW_REALITY,
+		"VlessRawTls":               URI_VLESS_RAW_TLS,
+		"VlessMkcp":                 URI_VLESS_MKCP,
+		"VlessWebsocketTls":         URI_VLESS_WEBSOCKET_TLS,
+		"VlessGrpcReality":          URI_VLESS_GRPC_REALITY,
+		"VlessHttpupgradeTls":       URI_VLESS_HTTPUPGRADE_TLS,
+		"VlessXhttpReality":         URI_VLESS_XHTTP_REALITY,
+		"VlessXhttpTlsExtra":        URI_VLESS_XHTTP_TLS_EXTRA,
+		"TrojanRawReality":          URI_TROJAN_RAW_REALITY,
+		"TrojanRawTls":              URI_TROJAN_RAW_TLS,
+		"TrojanMkcp":                URI_TROJAN_MKCP,
+		"TrojanWebsocketTls":        URI_TROJAN_WEBSOCKET_TLS,
+		"TrojanGrpcTls":             URI_TROJAN_GRPC_TLS,
+		"TrojanHttpupgradeTls":      URI_TROJAN_HTTPUPGRADE_TLS,
+		"TrojanXhttpReality":        URI_TROJAN_XHTTP_REALITY,
+		"ShadowsocksRawTls":         URI_SHADOWSOCKS_RAW_TLS,
+		"ShadowsocksMkcp":           URI_SHADOWSOCKS_MKCP,
+		"ShadowsocksWebsocketTls":   URI_SHADOWSOCKS_WEBSOCKET_TLS,
+		"ShadowsocksGrpcTls":        URI_SHADOWSOCKS_GRPC_TLS,
+		"ShadowsocksHttpupgradeTls": URI_SHADOWSOCKS_HTTPUPGRADE_TLS,
+		"ShadowsocksXhttpTls":       URI_SHADOWSOCKS_XHTTP_TLS,
+		"Wireguard":                 URI_WIREGUARD,
+		"Hysteria2":                 URI_HYSTERIA2_TLS,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := core.LoadConfig("json", strings.NewReader(xrayParse(t, uri))); err != nil {
+				t.Errorf("unable to load xray config: %v", err)
+			}
+		})
 	}
-
-	t.Log("successfully loaded uri-based parsed config into xray-core")
 }
-
-// -- VMESS
-
-func TestParseURI_VmessRawTls(t *testing.T) {
-	xrayParseAndLoad(t, URI_VMESS_RAW_TLS)
-}
-
-func TestParseURI_VmessMkcp(t *testing.T) {
-	xrayParseAndLoad(t, URI_VMESS_MKCP)
-}
-
-func TestParseURI_VmessWebsocketTls(t *testing.T) {
-	xrayParseAndLoad(t, URI_VMESS_WEBSOCKET_TLS)
-}
-
-func TestParseURI_VmessGrpcTls(t *testing.T) {
-	xrayParseAndLoad(t, URI_VMESS_GRPC_TLS)
-}
-
-func TestParseURI_VmessHttpupgradeTls(t *testing.T) {
-	xrayParseAndLoad(t, URI_VMESS_HTTPUPGRADE_TLS)
-}
-
-func TestParseURI_VmessXhttpTls(t *testing.T) {
-	xrayParseAndLoad(t, URI_VMESS_XHTTP_TLS)
-}
-
-// -- VLESS
-
-func TestParseURI_VlessRawReality(t *testing.T) {
-	xrayParseAndLoad(t, URI_VLESS_RAW_REALITY)
-}
-
-func TestParseURI_VlessRawTls(t *testing.T) {
-	xrayParseAndLoad(t, URI_VLESS_RAW_TLS)
-}
-
-func TestParseURI_VlessMkcp(t *testing.T) {
-	xrayParseAndLoad(t, URI_VLESS_MKCP)
-}
-
-func TestParseURI_VlessWebsocketTls(t *testing.T) {
-	xrayParseAndLoad(t, URI_VLESS_WEBSOCKET_TLS)
-}
-
-func TestParseURI_VlessGrpcReality(t *testing.T) {
-	xrayParseAndLoad(t, URI_VLESS_GRPC_REALITY)
-}
-
-func TestParseURI_VlessHttpupgradeTls(t *testing.T) {
-	xrayParseAndLoad(t, URI_VLESS_HTTPUPGRADE_TLS)
-}
-
-func TestParseURI_VlessXhttpReality(t *testing.T) {
-	xrayParseAndLoad(t, URI_VLESS_XHTTP_REALITY)
-}
-
-func TestParseURI_VlessXhttpTlsExtra(t *testing.T) {
-	xrayParseAndLoad(t, URI_VLESS_XHTTP_TLS_EXTRA)
-}
-
-// -- TROJAN
-
-func TestParseURI_TrojanRawReality(t *testing.T) {
-	xrayParseAndLoad(t, URI_TROJAN_RAW_REALITY)
-}
-
-func TestParseURI_TrojanRawTls(t *testing.T) {
-	xrayParseAndLoad(t, URI_TROJAN_RAW_TLS)
-}
-
-func TestParseURI_TrojanMkcp(t *testing.T) {
-	xrayParseAndLoad(t, URI_TROJAN_MKCP)
-}
-
-func TestParseURI_TrojanWebsocketTls(t *testing.T) {
-	xrayParseAndLoad(t, URI_TROJAN_WEBSOCKET_TLS)
-}
-
-func TestParseURI_TrojanGrpcTls(t *testing.T) {
-	xrayParseAndLoad(t, URI_TROJAN_GRPC_TLS)
-}
-
-func TestParseURI_TrojanHttpupgradeTls(t *testing.T) {
-	xrayParseAndLoad(t, URI_TROJAN_HTTPUPGRADE_TLS)
-}
-
-func TestParseURI_TrojanXhttpReality(t *testing.T) {
-	xrayParseAndLoad(t, URI_TROJAN_XHTTP_REALITY)
-}
-
-// -- SHADOWSOCKS
-
-func TestParseURI_ShadowsocksRawTls(t *testing.T) {
-	xrayParseAndLoad(t, URI_SHADOWSOCKS_RAW_TLS)
-}
-
-func TestParseURI_ShadowsocksMkcp(t *testing.T) {
-	xrayParseAndLoad(t, URI_SHADOWSOCKS_MKCP)
-}
-
-func TestParseURI_ShadowsocksWebsocketTls(t *testing.T) {
-	xrayParseAndLoad(t, URI_SHADOWSOCKS_WEBSOCKET_TLS)
-}
-
-func TestParseURI_ShadowsocksGrpcTls(t *testing.T) {
-	xrayParseAndLoad(t, URI_SHADOWSOCKS_GRPC_TLS)
-}
-
-func TestParseURI_ShadowsocksHttpupgradeTls(t *testing.T) {
-	xrayParseAndLoad(t, URI_SHADOWSOCKS_HTTPUPGRADE_TLS)
-}
-
-func TestParseURI_ShadowsocksXhttpTls(t *testing.T) {
-	xrayParseAndLoad(t, URI_SHADOWSOCKS_XHTTP_TLS)
-}
-
-// -- WIREGUARD
-
-func TestParseURI_Wireguard(t *testing.T) {
-	xrayParseAndLoad(t, URI_WIREGUARD)
-}
-
-// -- AMNEZIAWG
 
 func TestParseURI_AmneziaWG(t *testing.T) {
-	xrayParseAndLoad(t, URI_AMNEZIAWG)
+	// dialed by internal/awg, xray-core does not know this outbound
+	out := xrayParse(t, URI_AMNEZIAWG)
+
+	for _, want := range []string{`"protocol":"amneziawg"`, `"jc":"3"`, `"s1":"20"`, `"h1":"39131278"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("generated config is missing %s", want)
+		}
+	}
 }
-
-// -- HYSTERIA2
-
-func TestParseURI_Hysteria2(t *testing.T) {
-	xrayParseAndLoad(t, URI_HYSTERIA2_TLS)
-}
-
-// -- SUBJSON
-
-// func TestParseSubscriptionURI_Vless(t *testing.T) {
-// 	cfg, err := serial.ParseSubscriptionURI(URI_SUBJSON_VLESS, &serial.ParseSubParams{EnableDebug: true})
-// 	if err != nil {
-// 		t.Errorf("error occurred during parsing: %v", err)
-// 		return
-// 	}
-
-// 	t.Log(cfg)
-
-// 	_, err = core.LoadConfig("json", bytes.NewReader([]byte(cfg)))
-// 	if err != nil {
-// 		t.Errorf("unable to load xray config: %s", err.Error())
-// 		return
-// 	}
-
-// 	t.Log("successfully loaded uri-based parsed config into xray-core")
-// }
-
-// -- SPECIFIC
 
 // TestAlpnIsOmittedWhenAbsent asserts that TLS share links without an alpn
 // query parameter produce no "alpn" field in the generated xray config.
 // Previously `strings.Split("", ",")` yielded `[""]`, which omitempty kept, and
 // `crypto/tls` rejected it with "tls: invalid NextProtos value".
-//
-// See https://github.com/quyxishi/whitebox/issues/15.
 func TestAlpnIsOmittedWhenAbsent(t *testing.T) {
 	for name, uri := range map[string]string{
 		"vless":  URI_VLESS_RAW_TLS,

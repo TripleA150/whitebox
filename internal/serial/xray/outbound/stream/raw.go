@@ -1,19 +1,25 @@
 package stream
 
 /*
-{
-	"acceptProxyProtocol": false,
-	"header": {
-		"type": "none"
+	{
+		"acceptProxyProtocol": false,
+		"header": {
+			"type": "none"
+		}
 	}
-}
 */
-// skip! go:generate gonstructor --type=RawConfig --type=RawHeader --constructorTypes=allArgs,builder --output=reality_gen.go
 type RawConfig struct {
 	AcceptProxyProtocol bool       `json:"acceptProxyProtocol,omitempty"`
 	Header              *RawHeader `json:"header,omitempty"`
 }
 
 type RawHeader struct {
-	HeaderType string `json:"type,omitempty"`
+	HeaderType string      `json:"type,omitempty"`
+	Request    *RawRequest `json:"request,omitempty"`
+}
+
+// RawRequest is the http request that a header of type http pretends to be
+type RawRequest struct {
+	Path    []string            `json:"path,omitempty"`
+	Headers map[string][]string `json:"headers,omitempty"`
 }

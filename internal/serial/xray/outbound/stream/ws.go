@@ -1,17 +1,16 @@
 package stream
 
 /*
-{
-  "acceptProxyProtocol": false,
-  "path": "/",
-  "host": "xray.com",
-  "headers": {
-    "key": "value"
-  },
-  "heartbeatPeriod": 10
-}
+	{
+	  "acceptProxyProtocol": false,
+	  "path": "/",
+	  "host": "xray.com",
+	  "headers": {
+	    "key": "value"
+	  },
+	  "heartbeatPeriod": 10
+	}
 */
-// skip! go:generate gonstructor --type=WsConfig --constructorTypes=allArgs,builder --output=ws_gen.go
 type WsConfig struct {
 	AcceptProxyProtocol bool              `json:"acceptProxyProtocol,omitempty"`
 	Path                string            `json:"path,omitempty"`

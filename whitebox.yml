@@ -7,10 +7,8 @@
 xray:
   # Reuse of started xray instances across probes.
   #
-  # This is what keeps memory flat. xray-core's xhttp, grpc and hysteria
-  # transports cache per-connection state in package-level maps keyed by a
-  # pointer that is allocated per instance, and never evict from them, so
-  # building one instance per probe leaks a permanent entry per probe.
+  # Building an instance per probe is slower and allocates a lot; a reused one
+  # still reconnects to the vpn server on every probe for most transports.
   instance_cache:
     enabled: true
 
@@ -22,8 +20,8 @@ xray:
     # scraped". Kept modest because each one holds a started xray instance and
     # its open connections. In-flight probes are never evicted to satisfy it.
     #
-    # Wireguard and amneziawg outbounds are never cached at all - their tunnel
-    # device is bound to the context of the probe that built it
+    # Wireguard and amneziawg outbounds are never cached at all, so that every
+    # probe performs the handshake
     max_entries: 64
 
 scopes:
@@ -76,12 +74,12 @@ scopes:
           val: "alive|healthy"
           inv: true
 
-        # Fail if JSON response.status != "ok" (CEL expression)
+        # Fail if JSON body.status != "ok" (CEL expression)
         - mod: body_json_matches_cel
-          val: 'response.status == "ok"'
+          val: 'body.status == "ok"'
           inv: true
 
         # Fail if "Server" header does NOT match nginx/apache patterns
         - mod: header_matches_regexp
-          val: "Server:\\s?nginx|Server:\\s?apache"
+          val: "Server:(?i)nginx|apache"
           inv: true

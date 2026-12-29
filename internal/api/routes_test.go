@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -8,6 +10,7 @@ import (
 
 	"github.com/quyxishi/whitebox/internal/api/v1/probe"
 	"github.com/quyxishi/whitebox/internal/config"
+	mlog "github.com/quyxishi/whitebox/internal/log"
 	"github.com/quyxishi/whitebox/internal/metrics"
 	"github.com/quyxishi/whitebox/internal/xraypool"
 
@@ -54,5 +57,28 @@ func TestMetricsEndpoint(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("/metrics is missing %q", want)
 		}
+	}
+}
+
+// TestAccessLogOmitsQuery asserts vpn credentials stay out of the access log
+func TestAccessLogOmitsQuery(t *testing.T) {
+	var out bytes.Buffer
+	writer, level := gin.DefaultWriter, mlog.Level()
+	gin.DefaultWriter = &out
+	mlog.SetLevel(slog.LevelDebug)
+	t.Cleanup(func() {
+		gin.DefaultWriter = writer
+		mlog.SetLevel(level)
+	})
+
+	pool := probe.NewInstancePool(xraypool.Options{Enabled: true})
+	t.Cleanup(func() { _ = pool.Close() })
+
+	cfg := config.NewWhiteboxConfig()
+	server := NewServer(config.NewConfigWrapper(&cfg), ":9116", pool)
+	server.Handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/probe?ctx=vless://s3cret@", nil))
+
+	if !strings.Contains(out.String(), "/probe") || strings.Contains(out.String(), "s3cret") {
+		t.Errorf("want the path without its query, got:\n%s", out.String())
 	}
 }

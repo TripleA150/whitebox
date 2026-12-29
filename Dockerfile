@@ -1,14 +1,14 @@
-FROM golang:1.26 AS builder
+FROM golang:1.27 AS builder
 
 WORKDIR /app
 
-COPY go.mod ./
+COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . ./
-RUN go build -o whitebox ./cmd/api
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o whitebox ./cmd/api
 
-FROM gcr.io/distroless/base-debian12
+FROM gcr.io/distroless/static-debian12:nonroot
 
 WORKDIR /app
 COPY --from=builder /app/whitebox /app/whitebox

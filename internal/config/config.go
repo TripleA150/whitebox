@@ -10,7 +10,10 @@ import (
 	"github.com/goccy/go-yaml"
 )
 
-const DefaultScopeName string = "default"
+const (
+	DefaultScopeName    string = "default"
+	DefaultMaxRedirects int    = 5
+)
 
 type FailIfModule string
 
@@ -36,7 +39,6 @@ type WhiteboxConfig struct {
 func NewWhiteboxConfig() WhiteboxConfig {
 	return WhiteboxConfig{
 		Scopes: map[string]ScopeRecord{DefaultScopeName: NewScopeRecord()},
-		Xray:   NewXrayRecord(),
 	}
 }
 
@@ -51,9 +53,13 @@ func Load(path string) (*WhiteboxConfig, error) {
 	expandedData := ExpandEnvironment(data)
 
 	var config WhiteboxConfig
-	if err := yaml.Unmarshal(expandedData, &config); err != nil {
+	if err := yaml.UnmarshalWithOptions(expandedData, &config, yaml.Strict()); err != nil {
 		slog.Error("unable to parse whitebox config file", "err", err)
 		return nil, err
+	}
+
+	if config.Scopes == nil {
+		config.Scopes = make(map[string]ScopeRecord)
 	}
 
 	for name, scope := range config.Scopes {
@@ -70,7 +76,6 @@ func Load(path string) (*WhiteboxConfig, error) {
 		config.Scopes[DefaultScopeName] = NewScopeRecord()
 	}
 
-	config.Xray.InstanceCache.Normalize()
 	if err := config.Xray.InstanceCache.Validate(); err != nil {
 		slog.Error("whitebox xray.instance_cache configuration is invalid", "err", err)
 		return nil, fmt.Errorf("invalid xray.instance_cache configuration: %v", err)
@@ -94,15 +99,18 @@ func NewScopeRecord() ScopeRecord {
 
 // Normalize applies defaults to fields the yaml omitted.
 func (s *ScopeRecord) Normalize() {
-	// a zero timeout reaches http.Client as "no timeout at all", so a probe
-	// against a black-holed target never returns: it hangs a goroutine and
-	// holds its cached xray instance open forever
+	// a zero timeout would expire before the probe had a chance to start
 	s.Timeout = cmp.Or(s.Timeout, 5*time.Second)
+
+	if s.Http.MaxRedirects == nil {
+		s.Http.MaxRedirects = new(DefaultMaxRedirects)
+	}
 }
 
 type HttpRecord struct {
-	// Fallbacks to 5 by default
-	MaxRedirects int `yaml:"max_redirects,omitempty"`
+	// Fallbacks to 5 by default. Pointer so that an explicit 0, which means do not
+	// follow redirects, is distinguishable from an absent key
+	MaxRedirects *int `yaml:"max_redirects,omitempty"`
 
 	// Fallbacks to GET by default
 	Method   string            `yaml:"method,omitempty"`
@@ -116,38 +124,18 @@ type HttpRecord struct {
 
 func NewHttpRecord() HttpRecord {
 	return HttpRecord{
-		MaxRedirects: 5,
+		MaxRedirects: new(DefaultMaxRedirects),
 		Method:       "GET",
 		Headers:      make(map[string]string),
 	}
 }
 
-// Validate ensures the http configuration semantic correctness
+// Validate ensures the http configuration semantic correctness and compiles its rules
 func (h *HttpRecord) Validate() error {
-	for i, rule := range h.FailIf {
-		switch rule.Mod {
-		case FailIf_SSL, FailIf_BodyMatchesRegexp, FailIf_BodyJsonMatchesCEL, FailIf_HeaderMatchesRegexp, FailIf_StatusCodeMatches:
-			// Valid
-		case "":
-			return fmt.Errorf("http.fail_if[%d]: mod is required", i)
-		default:
-			return fmt.Errorf("http.fail_if[%d]: unknown module '%s'", i, rule.Mod)
-		}
-
-		if rule.Val == "" && rule.Mod != FailIf_SSL {
-			return fmt.Errorf("http.fail_if[%d]: val (pattern/expression) cannot be empty", i)
+	for i := range h.FailIf {
+		if err := h.FailIf[i].compile(); err != nil {
+			return fmt.Errorf("http.fail_if[%d]: %w", i, err)
 		}
 	}
 	return nil
-}
-
-type FailIfRecord struct {
-	// Predicate, see FailIf_* constants modules
-	Mod FailIfModule `yaml:"mod,omitempty"`
-
-	// Value
-	Val string `yaml:"val,omitempty"`
-
-	// Invert predicate
-	Inv bool `yaml:"inv,omitempty"`
 }

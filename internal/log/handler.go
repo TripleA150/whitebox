@@ -7,7 +7,9 @@ import (
 	"log"
 	"log/slog"
 	"path"
+	"strconv"
 	"strings"
+	"unicode"
 )
 
 var levelVar = new(slog.LevelVar)
@@ -55,7 +57,13 @@ func (h *ModuleHandler) Handle(ctx context.Context, r slog.Record) error {
 
 		atr.WriteString(a.Key)
 		atr.WriteByte(':')
-		atr.WriteString(a.Value.String())
+
+		value := a.Value.String()
+		if a.Key != "stackTrace" && strings.ContainsFunc(value, unicode.IsControl) {
+			// a line break from a probe parameter must not pass for a line of its own
+			value = strconv.Quote(value)
+		}
+		atr.WriteString(value)
 		return true
 	})
 

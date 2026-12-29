@@ -1,0 +1,34 @@
+version: 2
+
+updates:
+  # xray-core is not covered: its releases (v26.x.y) are not valid Go module versions,
+  # so go.mod pins a commit, to be moved by hand with `go get github.com/xtls/xray-core@<commit>`
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      go-modules:
+        update-types: [ minor, patch ]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      actions:
+        patterns: [ "*" ]
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope

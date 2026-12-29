@@ -67,10 +67,6 @@ func (h *RoundTransport) Finish() {
 	h.touch(func(t *RoundTrace, now time.Time) { t.Exit = now })
 }
 
-func (h *RoundTransport) TunEntry() {
-
-}
-
 // `GetConn` is fired by `net/http` itself before the idle-pool lookup, so it is the
 // earliest marker that exists regardless of what `DialContext` does. it is guarded
 // because `net/http` retries `getConn` when it picks up a stale idle connection

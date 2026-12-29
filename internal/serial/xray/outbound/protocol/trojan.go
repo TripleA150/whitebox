@@ -7,18 +7,13 @@ import (
 )
 
 /*
-"servers": [
 	{
 		"address": "1.2.3.4",
-		"method": "",
-		"ota": false,
-		"password": "S9u6hhpqKx",
 		"port": 23164,
+		"password": "S9u6hhpqKx",
 		"level": 1
 	}
-]
 */
-// skip! go:generate gonstructor --type=TrojanOutbound --constructorTypes=allArgs,builder --output=trojan_gen.go
 type TrojanOutbound struct {
 	Address  string `json:"address,omitempty"`
 	Port     int    `json:"port,omitempty"`
@@ -36,7 +31,7 @@ func ParseTrojanOutbound(con *extra.ConnectionExtra) (out TrojanOutbound, err er
 	out = TrojanOutbound{
 		Address:  con.URL.Hostname(),
 		Port:     port,
-		Password: con.URL.User.String(),
+		Password: con.Secret(),
 		Email:    con.URL.Fragment,
 		Level:    1,
 	}

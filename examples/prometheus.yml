@@ -23,7 +23,7 @@ scrape_configs:
       - source_labels: [__param_target]
         target_label: target          # Label all probe's with target.
       - target_label: __address__
-        replacement: 127.0.0.1:9116   # The whitebox real hostname:port.
+        replacement: whitebox:9116    # The whitebox real hostname:port.
   # -- whitebox section end --
   - job_name: 'blackbox-icmp'
     metrics_path: /probe

@@ -1,12 +1,8 @@
 // Package xraypool caches expensive, closable resources behind a refcounted
 // keyed cache.
 //
-// It exists because xray-core's splithttp, grpc and hysteria transports cache
-// per-connection state in package-level maps keyed by the *pointer* of the
-// `*internet.MemoryStreamConfig` that `core.New` allocates, and never delete
-// from those maps. Constructing one xray instance per probe therefore inserts a
-// permanent entry per probe. Reusing instances keeps that pointer - and so those
-// maps - bounded at the number of distinct configurations.
+// Building an xray instance is slow next to the probe that needs it, so probes of the
+// same configuration share one.
 //
 // The pool is deliberately generic over io.Closer and carries no xray
 // dependency, so its interesting properties (singleflight, refcounting,
@@ -17,8 +13,10 @@ import (
 	"container/list"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -261,18 +259,27 @@ func (p *Pool[T]) acquireDetached(ctx context.Context, build func(context.Contex
 	return &Lease[T]{p: p, e: e}, nil
 }
 
-func (p *Pool[T]) build(ctx context.Context, build func(context.Context) (T, error)) (T, error) {
+func (p *Pool[T]) build(ctx context.Context, build func(context.Context) (T, error)) (v T, err error) {
 	start := p.now()
-	v, err := build(ctx)
-	p.buildDuration.Observe(p.now().Sub(start).Seconds())
 
-	if err != nil {
-		p.mu.Lock()
-		p.buildFailures++
-		p.mu.Unlock()
-	}
+	defer func() {
+		// a panic that escaped would leave the entry never ready, and every later
+		// Acquire of its key waiting on it
+		if r := recover(); r != nil {
+			slog.Error("xraypool: build panicked", "panic", r, "stackTrace", string(debug.Stack()))
+			err = fmt.Errorf("xraypool: build panicked: %v", r)
+		}
 
-	return v, err
+		p.buildDuration.Observe(p.now().Sub(start).Seconds())
+
+		if err != nil {
+			p.mu.Lock()
+			p.buildFailures++
+			p.mu.Unlock()
+		}
+	}()
+
+	return build(ctx)
 }
 
 // SetOptions applies a new configuration, typically on SIGHUP

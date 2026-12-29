@@ -507,3 +507,20 @@ func TestAcquireUncachedAfterClose(t *testing.T) {
 		t.Errorf("builds = %d, want 0", got)
 	}
 }
+
+// TestBuildPanicReleasesKey asserts a panicking build is an error, and that it does
+// not leave later acquires of the same key waiting forever
+func TestBuildPanicReleasesKey(t *testing.T) {
+	p := New[*fakeInstance](Options{Enabled: true})
+	defer func() { _ = p.Close() }()
+
+	for range 2 {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		_, err := p.Acquire(ctx, "k", func(context.Context) (*fakeInstance, error) { panic("boom") })
+		cancel()
+
+		if err == nil || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Acquire = %v, want the panic as an error", err)
+		}
+	}
+}

@@ -2,7 +2,6 @@ package probe
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,9 +11,8 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptrace"
-	"net/textproto"
 	"os"
-	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,125 +25,117 @@ import (
 	"golang.org/x/net/publicsuffix"
 
 	"github.com/gin-gonic/gin"
-	"github.com/gvcgo/vpnparser/pkgs/utils"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	_ "github.com/xtls/xray-core/app/dispatcher"
 	_ "github.com/xtls/xray-core/app/proxyman/inbound"
 	_ "github.com/xtls/xray-core/app/proxyman/outbound"
-	"github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/core"
-	_ "github.com/xtls/xray-core/main/json"
-	_ "github.com/xtls/xray-core/proxy/blackhole"
 	_ "github.com/xtls/xray-core/proxy/freedom"
 	_ "github.com/xtls/xray-core/proxy/wireguard"
 )
 
-func matchRegularExpression(body []byte, predicate string) (bool, error) {
-	regex, err := regexp.Compile(predicate)
-	if err != nil {
-		return false, fmt.Errorf("failed to compile regex:%s due: %v", predicate, err)
-	}
-
-	return regex.Match(body), nil
-}
-
-func newCELExpression(predicate string) (*cel.Program, error) {
-	env, err := cel.NewEnv(
-		cel.Variable("body", cel.DynType),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to construct CEL environment due: %v", err)
-	}
-
-	ast, issues := env.Compile(predicate)
-	if issues != nil && issues.Err() != nil {
-		return nil, fmt.Errorf("failed to compile CEL:%s due: %v", predicate, issues.Err())
-	}
-
-	celExpr, err := env.Program(ast, cel.InterruptCheckFrequency(100))
-	if err != nil {
-		return nil, fmt.Errorf("failed to construct CEL:%s due: %v", predicate, err)
-	}
-
-	return &celExpr, nil
-}
-
-func matchCELExpression(ctx context.Context, body []byte, predicate string) (bool, error) {
+func matchCELExpression(ctx context.Context, body []byte, program cel.Program) (bool, error) {
 	var bodyJSON any
 	if err := json.Unmarshal(body, &bodyJSON); err != nil {
 		return false, fmt.Errorf("failed to unmarshall http body to json due: %v", err)
 	}
 
-	evalPayload := map[string]any{
-		"body": bodyJSON,
-	}
-
-	celExpr, err := newCELExpression(predicate)
+	result, _, err := program.ContextEval(ctx, map[string]any{"body": bodyJSON})
 	if err != nil {
-		return false, fmt.Errorf("unable to perform CEL validation due: %v", err)
+		return false, fmt.Errorf("failed to evaluate CEL due: %v", err)
 	}
 
-	result, details, err := (*celExpr).ContextEval(ctx, evalPayload)
-	if err != nil {
-		return false, fmt.Errorf("failed to evaluate CEL:%s due: %v", predicate, err)
-	}
-	if result.Type() != cel.BoolType {
-		return false, fmt.Errorf("on CEL:%s evaluation result is not a boolean, details: %v", predicate, details)
+	matched, ok := result.Value().(bool)
+	if !ok {
+		return false, fmt.Errorf("CEL evaluation result is not a boolean, but %s", result.Type().TypeName())
 	}
 
-	return result.Value().(bool), nil
+	return matched, nil
 }
 
-func matchRegularExpressionsOnHeaders(headers http.Header, key string, predicate string) (bool, error) {
-	values := headers[textproto.CanonicalMIMEHeaderKey(key)]
-	if len(values) == 0 {
-		// currently, blindly treating missing header as validation fail
-		return false, nil
-	}
+func matchHeader(headers http.Header, rule *config.FailIfRecord) bool {
+	// currently, blindly treating missing header as not matched
+	values := headers.Values(rule.Header)
 
-	regex, err := regexp.Compile(predicate)
-	if err != nil {
-		return false, fmt.Errorf("failed to compile regex:%s due: %v", predicate, err)
-	}
+	return len(values) > 0 && !slices.ContainsFunc(values, func(v string) bool {
+		return !rule.Regexp.MatchString(v)
+	})
+}
 
-	for _, v := range values {
-		if !regex.MatchString(v) {
-			return false, nil
+func matchStatusCode(actual int, ranges []config.StatusRange) bool {
+	return slices.ContainsFunc(ranges, func(r config.StatusRange) bool {
+		return actual >= r.Min && actual <= r.Max
+	})
+}
+
+// failedRule returns the module of the first rule that fails the response, or an empty
+// one when every rule is satisfied
+func failedRule(ctx context.Context, rules []config.FailIfRecord, resp *http.Response, body []byte) config.FailIfModule {
+	for i := range rules {
+		rule := &rules[i]
+
+		var matched bool
+		switch rule.Mod {
+		case config.FailIf_SSL:
+			matched = resp.TLS != nil
+		case config.FailIf_BodyMatchesRegexp:
+			matched = rule.Regexp.Match(body)
+		case config.FailIf_BodyJsonMatchesCEL:
+			var err error
+			matched, err = matchCELExpression(ctx, body, rule.Program)
+			if err != nil {
+				slog.Warn("http.fail_if: unable to perform CEL validation", "idx", i, "err", err)
+				return rule.Mod // whether inverted or not
+			}
+		case config.FailIf_HeaderMatchesRegexp:
+			matched = matchHeader(resp.Header, rule)
+		case config.FailIf_StatusCodeMatches:
+			matched = matchStatusCode(resp.StatusCode, rule.Codes)
+		}
+		slog.Debug("http.fail_if: trace", "idx", i, "mod", rule.Mod, "matched", matched, "inv", rule.Inv)
+
+		if matched != rule.Inv {
+			return rule.Mod
 		}
 	}
 
-	return true, nil
+	return ""
 }
 
-func matchStatusCodes(actual int, expecting []string) bool {
-	matched := false
+// maxBodyBytes caps what fail_if rules hold in memory
+const maxBodyBytes = 10 << 20
 
-	for _, codeStr := range expecting {
-		codeStr = strings.TrimSpace(codeStr)
-		if strings.Contains(codeStr, "-") {
-			// range match: "300-399"
-			bounds := strings.Split(codeStr, "-")
-			if len(bounds) == 2 {
-				min, _ := strconv.Atoi(strings.TrimSpace(bounds[0]))
-				max, _ := strconv.Atoi(strings.TrimSpace(bounds[1]))
-				if actual >= min && actual <= max {
-					matched = true
-					break
-				}
-			}
+// scrapeTimeoutOffset is left for the response to travel back to prometheus
+const scrapeTimeoutOffset = 500 * time.Millisecond
+
+// scrapeBudget returns how long prometheus is going to wait for this probe, or zero
+// when the request did not come from prometheus. A probe that outlives the scrape is
+// dropped as a whole, so the failure it was about to report would never be recorded
+func scrapeBudget(header http.Header) time.Duration {
+	seconds, err := strconv.ParseFloat(header.Get("X-Prometheus-Scrape-Timeout-Seconds"), 64)
+	if err != nil {
+		return 0
+	}
+
+	return max(0, time.Duration(seconds*float64(time.Second))-scrapeTimeoutOffset)
+}
+
+// setHeaders applies the configured headers, keeping the spelling of their names
+func setHeaders(req *http.Request, headers map[string]string) {
+	for k, v := range headers {
+		canonical := http.CanonicalHeaderKey(k)
+
+		if canonical == "Host" {
+			// net/http ignores a Host entry in Header
+			req.Host = v
+		} else if _, found := req.Header[canonical]; found {
+			// overrides a default instead of being sent next to it
+			req.Header[canonical] = []string{v}
 		} else {
-			// exact match: "200,404"
-			code, _ := strconv.Atoi(codeStr)
-			if actual == code {
-				matched = true
-				break
-			}
+			req.Header[k] = []string{v}
 		}
 	}
-
-	return matched
 }
 
 type ProbeHandler struct {
@@ -174,7 +164,11 @@ func (h *ProbeHandler) parseProbeParams(ctx *gin.Context, cfg *config.WhiteboxCo
 		return
 	}
 
-	out.Scheme = cmp.Or(utils.ParseScheme(out.Connection), "<empty>")
+	scheme, _, found := strings.Cut(out.Connection, "://")
+	if !found {
+		scheme = "<empty>"
+	}
+	out.Scheme = strings.ToLower(scheme)
 
 	target, ok := ctx.GetQuery("target")
 	if !ok {
@@ -200,15 +194,17 @@ func (h *ProbeHandler) parseProbeParams(ctx *gin.Context, cfg *config.WhiteboxCo
 //
 // It stops short of core.LoadConfig so the json itself can key the instance
 // cache; loading it into protobufs is deferred to a cache miss
-func (h *ProbeHandler) buildXrayConf(ctx *gin.Context, params *ProbeParams) (conf string, ok bool) {
+func (h *ProbeHandler) buildXrayConf(probeCtx context.Context, ctx *gin.Context, params *ProbeParams) (conf string, ok bool) {
+	parseParams := &serial.ParseParams{EnableDebug: mlog.Enabled(slog.LevelDebug)}
+
 	var err error
 	switch params.Scheme {
-	case "http://", "https://":
+	case "http", "https":
 		slog.Debug("assuming that ctx is json subscription link")
-		conf, err = serial.ParseSubscriptionURI(params.Connection, &serial.ParseSubParams{EnableDebug: mlog.Enabled(slog.LevelDebug)})
+		conf, err = serial.ParseSubscriptionURI(probeCtx, params.Connection, parseParams)
 	default:
 		slog.Debug("assuming that ctx is direct vpn connection uri")
-		conf, err = serial.ParseURI(serial.CONFIG_BACKEND_XRAYCORE, params.Connection, &serial.ParseParams{EnableDebug: mlog.Enabled(slog.LevelDebug)})
+		conf, err = serial.ParseURI(params.Connection, parseParams)
 	}
 
 	if err != nil {
@@ -232,12 +228,22 @@ func (h *ProbeHandler) Probe(ctx *gin.Context) {
 		return
 	}
 
-	xrayConf, ok := h.buildXrayConf(ctx, &params)
+	scope := cfg.Scopes[params.Scope]
+
+	// derive from the gin request so a client-side scrape timeout actually
+	// aborts the probe: http.Server.WriteTimeout does not stop the handler
+	// goroutine, and a probe that never returns holds its instance lease open
+	probeCtx := ctx.Request.Context()
+	if budget := scrapeBudget(ctx.Request.Header); budget > 0 {
+		var cancel context.CancelFunc
+		probeCtx, cancel = context.WithTimeout(probeCtx, budget)
+		defer cancel()
+	}
+
+	xrayConf, ok := h.buildXrayConf(probeCtx, ctx, &params)
 	if !ok {
 		return
 	}
-
-	scope := cfg.Scopes[params.Scope]
 
 	slog.Info(
 		"recv probe w/",
@@ -246,7 +252,7 @@ func (h *ProbeHandler) Probe(ctx *gin.Context) {
 		"scope", params.Scope,
 		"timeout", scope.Timeout,
 		"http.method", scope.Http.Method,
-		"http.maxRedirects", scope.Http.MaxRedirects,
+		"http.maxRedirects", *scope.Http.MaxRedirects,
 	)
 
 	// *
@@ -360,7 +366,7 @@ func (h *ProbeHandler) Probe(ctx *gin.Context) {
 
 	// *
 
-	lease, err := h.acquireInstance(ctx.Request.Context(), xrayConf)
+	lease, err := h.acquireInstance(probeCtx, xrayConf)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrLoadConfig):
@@ -384,17 +390,10 @@ func (h *ProbeHandler) Probe(ctx *gin.Context) {
 
 	// *
 
-	redirectCounter := RedirectCounter{Max: scope.Http.MaxRedirects}
+	redirectCounter := RedirectCounter{Max: *scope.Http.MaxRedirects}
 
 	transport := &http.Transport{
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			dest, err := net.ParseDestination(network + ":" + addr)
-			if err != nil {
-				return nil, err
-			}
-
-			return core.Dial(ctx, instance, dest)
-		},
+		DialContext:  instance.DialContext,
 		MaxIdleConns: 4,
 		// a backstop only; CloseIdleConnections below is the real reaper. left
 		// at its zero value, idle connections over the tunnel are never reaped
@@ -403,7 +402,6 @@ func (h *ProbeHandler) Probe(ctx *gin.Context) {
 	defer transport.CloseIdleConnections()
 
 	client := &http.Client{
-		Timeout:       scope.Timeout,
 		Transport:     transport,
 		CheckRedirect: redirectCounter.CheckRedirect,
 	}
@@ -459,15 +457,15 @@ func (h *ProbeHandler) Probe(ctx *gin.Context) {
 	req.Header.Set("user-agent", fmt.Sprintf("whitebox/%s", whitebox.Version()))
 	req.Header.Set("accept", "*/*")
 
-	// non-canonical header keys assignment
-	for k, v := range scope.Http.Headers {
-		req.Header[k] = []string{v}
+	setHeaders(req, scope.Http.Headers)
+
+	// the server-wide write timeout is shorter than some scopes are allowed to take
+	deadline := time.Now().Add(scope.Timeout + 10*time.Second)
+	if err := http.NewResponseController(ctx.Writer).SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		slog.Warn("failed to extend response write deadline", "err", err)
 	}
 
-	// derive from the gin request so a client-side scrape timeout actually
-	// aborts the probe: http.Server.WriteTimeout does not stop the handler
-	// goroutine, and a probe that never returns holds its instance lease open
-	reqCtx, cancel := context.WithTimeout(ctx.Request.Context(), scope.Timeout)
+	reqCtx, cancel := context.WithTimeout(probeCtx, scope.Timeout)
 	defer cancel()
 
 	req = req.WithContext(httptrace.WithClientTrace(reqCtx, trace))
@@ -475,7 +473,6 @@ func (h *ProbeHandler) Probe(ctx *gin.Context) {
 	// *
 
 	var probeSuccess float64 = 1
-	var probeElapsed float64
 	var probeBodyBytes float64
 
 	probeStart := time.Now()
@@ -496,62 +493,18 @@ func (h *ProbeHandler) Probe(ctx *gin.Context) {
 
 		var body []byte
 		if failIfBody {
-			body, err = io.ReadAll(byteCounter)
+			body, err = io.ReadAll(http.MaxBytesReader(nil, byteCounter, maxBodyBytes))
 			if err != nil {
 				slog.Error("failed to read http response body for validation", "err", err)
 				probeSuccess = 0
 			}
 		}
 
-		for i, failIf := range scope.Http.FailIf {
-			var matched bool
-			switch failIf.Mod {
-			case config.FailIf_SSL:
-				matched = (resp.TLS != nil)
-				slog.Debug("failIf[SSL]: trace", "matched", matched, "inv", failIf.Inv)
-			case config.FailIf_BodyMatchesRegexp:
-				matched, err = matchRegularExpression(body, failIf.Val)
-				slog.Debug("failIf[REGEXP_B]: trace", "matched", matched, "inv", failIf.Inv, "err", err)
-
-				if err != nil {
-					// force fail even if inv is false
-					matched = !failIf.Inv
-				}
-			case config.FailIf_BodyJsonMatchesCEL:
-				matched, err = matchCELExpression(ctx, body, failIf.Val)
-				slog.Debug("failIf[CEL]: trace", "matched", matched, "inv", failIf.Inv, "err", err)
-
-				if err != nil {
-					matched = !failIf.Inv
-				}
-			case config.FailIf_HeaderMatchesRegexp:
-				key, predicate, _ := strings.Cut(failIf.Val, ":")
-
-				matched, err = matchRegularExpressionsOnHeaders(resp.Header, key, predicate)
-				slog.Debug("failIf[REGEXP_H]: trace", "matched", matched, "inv", failIf.Inv, "err", err)
-
-				if err != nil {
-					matched = !failIf.Inv
-				}
-			case config.FailIf_StatusCodeMatches:
-				statusCodes := strings.Split(failIf.Val, ",")
-
-				matched = matchStatusCodes(resp.StatusCode, statusCodes)
-				slog.Debug("failIf[STATUS]: trace", "matched", matched, "inv", failIf.Inv)
-			default:
-				slog.Warn("http.fail_if: unknown module", "idx", i, "mod", failIf.Mod)
-				matched = !failIf.Inv
-			}
-
-			probeSuccess = float64(Bool2int(failIf.Inv != !matched))
-
-			if probeSuccess == 0 {
-				if metric, exists := failIfMetrics[failIf.Mod]; exists {
-					metric.Set(1)
-				}
-
-				slog.Info("skipping future validations due already failed one")
-				break
+		// a body that did not arrive in full is nothing to validate
+		if probeSuccess == 1 {
+			if failed := failedRule(reqCtx, scope.Http.FailIf, resp, body); failed != "" {
+				probeSuccess = 0
+				failIfMetrics[failed].Set(1)
 			}
 		}
 
@@ -566,10 +519,6 @@ func (h *ProbeHandler) Probe(ctx *gin.Context) {
 
 		tt.Finish()
 
-		// wall clock rather than trace timestamps: the dns/connect hooks only
-		// fire for transports whose dial chain reaches a net.Dialer, so a
-		// trace-derived total is 9.2e9 on hysteria2 and wireguard
-		probeElapsed = time.Since(probeStart).Seconds()
 		probeBodyBytes = float64(byteCounter.n)
 
 		if err := byteCounter.Close(); err != nil {
@@ -601,7 +550,10 @@ func (h *ProbeHandler) Probe(ctx *gin.Context) {
 
 	// *
 
-	probeDurationGauge.Set(probeElapsed)
+	// wall clock rather than trace timestamps: the dns/connect hooks only
+	// fire for transports whose dial chain reaches a net.Dialer, so a
+	// trace-derived total is 9.2e9 on hysteria2 and wireguard
+	probeDurationGauge.Set(time.Since(probeStart).Seconds())
 	probeSuccessGauge.Set(probeSuccess)
 	probeBodyUncompressedLengthGauge.Set(probeBodyBytes)
 	probeRedirectsGauge.Set(float64(redirectCounter.Total))

@@ -117,16 +117,14 @@ func main() {
 
 	// *
 
-	// Reusing xray instances across probes is what keeps memory flat: xray-core
-	// keys package-level transport caches on a pointer that core.New allocates
-	// and never evicts, so one instance per probe leaks an entry per probe.
-	pool := probe.NewInstancePool(cfg.Xray.InstanceCache.PoolOptions())
+	poolOpts := cfg.Xray.InstanceCache.PoolOptions()
+	pool := probe.NewInstancePool(poolOpts)
 	metrics.Registry.MustRegister(pool)
 
 	slog.Info("xray instance cache",
-		slog.Bool("enabled", cfg.Xray.InstanceCache.PoolOptions().Enabled),
-		slog.Duration("ttl", cfg.Xray.InstanceCache.TTL),
-		slog.Int("maxEntries", cfg.Xray.InstanceCache.MaxEntries),
+		slog.Bool("enabled", poolOpts.Enabled),
+		slog.Duration("ttl", poolOpts.TTL),
+		slog.Int("maxEntries", poolOpts.MaxEntries),
 	)
 
 	server := api.NewServer(wrapper, cli.WebListenAddr, pool)

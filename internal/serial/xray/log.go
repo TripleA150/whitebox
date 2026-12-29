@@ -1,15 +1,14 @@
 package xray
 
 /*
-"log": {
-	"access": "path",
-	"error": "path",
-	"loglevel": "warning",
-	"dnsLog": false,
-	"maskAddress": ""
-}
+	"log": {
+		"access": "path",
+		"error": "path",
+		"loglevel": "warning",
+		"dnsLog": false,
+		"maskAddress": ""
+	}
 */
-// skip! go:generate gonstructor --type=LogConfig --constructorTypes=allArgs,builder --output=log_gen.go
 type LogConfig struct {
 	Access      string `json:"access,omitempty"`
 	Error       string `json:"error,omitempty"`
