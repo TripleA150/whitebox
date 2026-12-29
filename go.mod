@@ -8,7 +8,7 @@ require (
 	cel.dev/cel-go v0.33.5
 	github.com/alecthomas/kong v1.17.0
 	github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20261221
-	github.com/gin-contrib/pprof v1.5.9
+	github.com/gin-contrib/pprof v1.5.10
 	github.com/gin-gonic/gin v1.13.0
 	github.com/goccy/go-yaml v1.19.2
 	github.com/joho/godotenv v1.5.1
