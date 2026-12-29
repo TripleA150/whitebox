@@ -5,12 +5,12 @@ go 1.27
 toolchain go1.27.5
 
 require (
+	cel.dev/cel-go v0.33.5
 	github.com/alecthomas/kong v1.17.0
 	github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20261221
 	github.com/gin-contrib/pprof v1.5.9
 	github.com/gin-gonic/gin v1.13.0
 	github.com/goccy/go-yaml v1.19.2
-	github.com/google/cel-go v0.31.0
 	github.com/joho/godotenv v1.5.1
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3

@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/cel-go/cel"
+	"cel.dev/cel-go/cel"
 	"github.com/quyxishi/whitebox"
 	"github.com/quyxishi/whitebox/internal/config"
 	mlog "github.com/quyxishi/whitebox/internal/log"
